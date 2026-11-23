@@ -424,7 +424,7 @@ internal object HistoryDisplayMerge {
                 }
                 continue
             }
-            if (covers(preferredSegments, reading.timestamp)) continue
+            if (covers(preferredSegments, reading.timestamp, padBeforeFirstSegment = false)) continue
 
             val sensorId = coverage.logicalIdOf(reading.sensorSerial)
             var outranked = false
@@ -526,10 +526,27 @@ internal object HistoryDisplayMerge {
         override fun logicalIdOf(sensorSerial: String?): String? = logicalResolver.resolve(sensorSerial)
     }
 
-    /** Whether [segments] reach [timestamp], allowing the handover padding. */
-    private fun covers(segments: List<LongRange>, timestamp: Long): Boolean {
-        for (segment in segments) {
-            if (timestamp < segment.first - OVERLAP_PADDING_MS) return false
+    /**
+     * Whether [segments] reach [timestamp], allowing the handover padding.
+     *
+     * [padBeforeFirstSegment] is off for the preferred sensor. The padding exists
+     * to keep a lower-ranked sensor from owning a hole *inside* the preferred
+     * sensor's stream that the chart would bridge. Before the preferred sensor's
+     * first reading there is nothing to bridge: it is still warming up, and a
+     * sensor that is still delivering is the only source for that stretch. With
+     * the padding, a warming successor "covered" the quarter hour before its first
+     * value and hid the outgoing sensor's good readings (2026-11-23: old sensor
+     * values 09:30-09:40 dropped, first new value 09:43, a 17 minute hole on the
+     * chart while AAPS had every value).
+     */
+    private fun covers(
+        segments: List<LongRange>,
+        timestamp: Long,
+        padBeforeFirstSegment: Boolean = true,
+    ): Boolean {
+        for ((index, segment) in segments.withIndex()) {
+            val leading = if (index == 0 && !padBeforeFirstSegment) 0L else OVERLAP_PADDING_MS
+            if (timestamp < segment.first - leading) return false
             if (timestamp <= segment.last + OVERLAP_PADDING_MS) return true
         }
         return false

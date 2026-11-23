@@ -578,4 +578,28 @@ class HistoryDisplayMergeTests {
         assertEquals(60, merged.count { it.sensorSerial == "sensor-old" })
         assertEquals(60, merged.count { it.sensorSerial == "sensor-new" })
     }
+
+    @Test
+    fun mergeReadings_keepsOutgoingSensorRowsBeforeWarmingSuccessorsFirstReading() {
+        // Old sensor delivers every 5 min through the successor's warmup; the
+        // successor's first value arrives at +40. The quarter hour of padding
+        // before that first reading must not hide the old sensor's rows.
+        val base = 5 * HOUR_MS
+        val old = (0..8).map { i ->
+            reading(id = 1L + i, timestamp = base + i * 5 * MINUTE_MS, sensorSerial = "sensor-old", value = 110f + i, rawValue = 100f)
+        }
+        val new = listOf(
+            reading(id = 20, timestamp = base + 40 * MINUTE_MS, sensorSerial = "sensor-new", value = 150f, rawValue = 140f),
+            reading(id = 21, timestamp = base + 45 * MINUTE_MS, sensorSerial = "sensor-new", value = 151f, rawValue = 141f)
+        )
+        val merged = HistoryDisplayMerge.mergeReadings(
+            readings = (old + new).sortedBy { it.timestamp },
+            preferredSerial = "sensor-new"
+        )
+
+        val minutes = merged.map { (it.timestamp - base) / MINUTE_MS }
+        assertEquals(listOf(0L, 5L, 10L, 15L, 20L, 25L, 30L, 35L, 40L, 45L), minutes)
+        assertEquals("sensor-old", merged.first { (it.timestamp - base) / MINUTE_MS == 35L }.sensorSerial)
+        assertEquals("sensor-new", merged.first { (it.timestamp - base) / MINUTE_MS == 40L }.sensorSerial)
+    }
 }
