@@ -251,6 +251,7 @@ class CloneReceptionSafetyTests {
             .replace(Regex("\\s+"), " ")
         val connection = source("Common/src/main/cpp/net/ICE/ICEConnect.hpp")
             .replace(Regex("\\s+"), " ")
+        val recovery = source("Common/src/main/cpp/net/ICE/RecoveryWakeLease.hpp")
 
         assertTrue(ice.contains("restartRejectedNegotiation(con,agent,generation,allindex"))
         assertTrue(ice.contains("local candidate rejected"))
@@ -258,7 +259,10 @@ class CloneReceptionSafetyTests {
         assertTrue(ice.contains("generation rejected"))
         assertTrue(ice.contains("if(con->endConnect.load()||!stillworking(allindex))"))
         assertTrue(connection.contains("requestReconnectIfCurrent"))
-        assertTrue(connection.contains("endConnect.compare_exchange_strong(expected,true)"))
+        assertTrue(connection.contains("return claimIceRestart(endConnect,scope,"))
+        assertTrue(recovery.replace(Regex("\\s+"), "").contains(
+            "endConnect.compare_exchange_strong(expected,true)",
+        ))
     }
 
     @Test
