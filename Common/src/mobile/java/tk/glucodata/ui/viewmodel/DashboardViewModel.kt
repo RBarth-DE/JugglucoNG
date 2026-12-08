@@ -194,7 +194,6 @@ class DashboardViewModel(
         const val DASHBOARD_ROWS_SHOW_DELTA_KEY = "dashboard_rows_show_delta"
         const val DASHBOARD_SHOW_READING_AGE_KEY = "dashboard_show_reading_age"
         const val DELTA_INTERVAL_KEY = "delta_interval_minutes"
-        const val JOURNAL_HEALTH_CONNECT_ACTIVITY_KEY = "dashboard_journal_health_connect_activity_enabled"
         const val PREDICTION_CARB_RATIO_KEY = tk.glucodata.settings.KEY_PREDICTION_CARB_RATIO
         const val PREDICTION_INSULIN_SENSITIVITY_KEY = tk.glucodata.settings.KEY_PREDICTION_INSULIN_SENSITIVITY
         const val PREDICTION_HORIZON_MINUTES_KEY = tk.glucodata.settings.KEY_PREDICTION_HORIZON
@@ -254,6 +253,8 @@ class DashboardViewModel(
 
     private val _activeSensorList = MutableStateFlow<List<String>>(emptyList())
     val activeSensorList = _activeSensorList.asStateFlow()
+    private val _availableSensorIds = MutableStateFlow<List<String>>(emptyList())
+    val availableSensorIds = _availableSensorIds.asStateFlow()
 
     private val _sensorStatus = MutableStateFlow("")
     val sensorStatus = _sensorStatus.asStateFlow()
@@ -903,7 +904,7 @@ class DashboardViewModel(
         _deltaIntervalMinutes.value = tk.glucodata.GlucoseDelta.sanitizeIntervalMinutes(
             prefs.getInt(DELTA_INTERVAL_KEY, tk.glucodata.GlucoseDelta.DEFAULT_INTERVAL_MINUTES)
         )
-        _journalHealthConnectActivityEnabled.value = prefs.getBoolean(JOURNAL_HEALTH_CONNECT_ACTIVITY_KEY, false)
+        _journalHealthConnectActivityEnabled.value = tk.glucodata.HealthConnectActivitySync.isEnabled(context)
         _aapsJournalImportEnabled.value = AapsJournalImport.isEnabled(context)
         _predictiveSimulationEnabled.value =
             tk.glucodata.settings.SettingsRegistry.PREDICTION_ENABLED.readBool(prefs)
@@ -974,6 +975,7 @@ class DashboardViewModel(
         val activeSensors = Natives.activeSensors()
 
         val availableDisplaySensors = availableDisplaySensorIds(activeSensors, sName)
+        _availableSensorIds.value = availableDisplaySensors
         val selectedDisplaySensors = MultiSensorSelection.selectedAvailable(
             availableSensorIds = availableDisplaySensors,
             primarySensorId = sName
@@ -1224,6 +1226,7 @@ class DashboardViewModel(
                 }
                 _glucoseHistory.value = resolveHistoryDisplayList(rawHistory, unitStr, signature)
                 _isLoading.value = false
+                rawHistory.lastOrNull()?.let { tk.glucodata.ReadingPipelineTrace.historyEmitted(it.timestamp, rawHistory.size) }
             }
         }
     }
@@ -1388,7 +1391,9 @@ class DashboardViewModel(
             // makes a native auto/raw switch propagate to the chart and reading
             // rows (not just the live-resolved hero value).
             launch {
-                combine(_multiSensorRawHistory, _sensorViewModes) { raw, modes -> raw to modes }
+                combine(_multiSensorRawHistory, _sensorViewModes, tk.glucodata.SensorVisuals.colorRevision) { raw, modes, _ ->
+                    raw to modes
+                }
                     .collectLatest { (raw, modes) ->
                         _multiSensorDisplay.value = if (raw.peerIds.isEmpty() || raw.points.isEmpty()) {
                             tk.glucodata.ui.MultiSensorDisplayData.EMPTY
@@ -1413,6 +1418,7 @@ class DashboardViewModel(
             ) { unitStr, primarySensor, _ ->
                 val activeSensors = runCatching { Natives.activeSensors() }.getOrNull()
                 val availableSensors = availableDisplaySensorIds(activeSensors, primarySensor)
+                _availableSensorIds.value = availableSensors
                 val selectedSensors = MultiSensorSelection.selectedAvailable(
                     availableSensorIds = availableSensors,
                     primarySensorId = primarySensor
@@ -1790,8 +1796,10 @@ class DashboardViewModel(
         if (enabled) {
             ensureJournalEntriesObserved()
             tk.glucodata.NightscoutUploadWake.afterJournalEnabled()
+            tk.glucodata.share.Clarity.wake()
         } else {
             stopJournalEntriesObservation()
+            tk.glucodata.share.Clarity.wake()
         }
         refreshNotificationPredictionSurfaces(context)
     }
@@ -1977,23 +1985,16 @@ class DashboardViewModel(
     }
 
     fun setJournalHealthConnectActivityEnabled(enabled: Boolean) {
-        val context = tk.glucodata.Applic.app
-        val prefs = context.getSharedPreferences("tk.glucodata_preferences", android.content.Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(JOURNAL_HEALTH_CONNECT_ACTIVITY_KEY, enabled).apply()
+        tk.glucodata.HealthConnectActivitySync.setEnabled(
+            tk.glucodata.Applic.app, tk.glucodata.MainActivity.thisone, enabled
+        )
         _journalHealthConnectActivityEnabled.value = enabled
-        if (enabled) {
-            importHealthConnectActivity(daysBack = 14)
-        }
     }
 
     fun setAapsJournalImportEnabled(enabled: Boolean) {
         val context = tk.glucodata.Applic.app
         AapsJournalImport.setEnabled(context, enabled)
         _aapsJournalImportEnabled.value = enabled
-    }
-
-    fun importHealthConnectActivity(daysBack: Int = 14) {
-        tk.glucodata.HealthConnection.importActivity(daysBack)
     }
 
     fun setPredictiveSimulationEnabled(enabled: Boolean) {

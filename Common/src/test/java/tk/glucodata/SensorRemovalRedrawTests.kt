@@ -82,7 +82,7 @@ class SensorRemovalRedrawTests {
     @Test
     fun removeDeviceRedrawsOnlyAfterTheCallbackLeftTheRoster() {
         val source = source("Common/src/main/java/tk/glucodata/SensorBluetooth.java")
-        val body = source.substring(source.indexOf("private synchronized void removeDevice("))
+        val body = source.substring(source.indexOf("void removeDevice(String"))
             .lineSequence()
             .filterNot { it.trimStart().startsWith("//") }
             .joinToString("\n")

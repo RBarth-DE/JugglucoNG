@@ -45,14 +45,6 @@
 extern bool initAgent(juice_agent *agent,int allindex);
 extern juice_agent *createAgent(int allindex);
 
-inline constexpr const juice_log_level_t juice_log_level=
-#ifdef NOLOG
-JUICE_LOG_LEVEL_NONE;
-#else
-//JUICE_LOG_LEVEL_WARN;
-JUICE_LOG_LEVEL_VERBOSE;
-#endif
-
 extern int hostselect(std::string_view name);
 class ICEConnect: public Connect {
     public:
@@ -102,6 +94,23 @@ ICE_data   icedata[2]{{this,allindex,side},{this,allindex,!side}};
 std::atomic<juice_agent*> agent;
 std::atomic<uint64_t> agentGeneration{0};
 std::atomic<int> selectedCloneTransport{clone_transport_unknown};
+mutable std::mutex selectedAddressesMutex;
+std::string selectedLocalAddress;
+std::string selectedRemoteAddress;
+void setSelectedAddresses(std::string_view local, std::string_view remote) {
+        std::lock_guard<std::mutex> lock(selectedAddressesMutex);
+        selectedLocalAddress.assign(local);
+        selectedRemoteAddress.assign(remote);
+        }
+void clearSelectedAddresses() {
+        std::lock_guard<std::mutex> lock(selectedAddressesMutex);
+        selectedLocalAddress.clear();
+        selectedRemoteAddress.clear();
+        }
+std::pair<std::string,std::string> selectedAddresses() const {
+        std::lock_guard<std::mutex> lock(selectedAddressesMutex);
+        return {selectedLocalAddress,selectedRemoteAddress};
+        }
 char sdp[JUICE_MAX_SDP_STRING_LEN];
 int sdplen;
 // Primary rendezvous server; it also carries the peer generation watch.
@@ -139,6 +148,11 @@ void reloadNetworkConfig(const passhost_t &host);
 void endConnectionHere() {
        LOGGERICE("%d: endConnectionHere\n",side);
        isConnected=false;
+       selectedCloneTransport.store(clone_transport_unknown);
+       clearSelectedAddresses();
+       connectTime.store(0);
+       if(state.load()!=JUICE_STATE_FAILED)
+           state.store(JUICE_STATE_DISCONNECTED);
        endConnect=true;
        recoveryWake.cancel();
        cancelRendezvous();
@@ -161,6 +175,11 @@ bool requestReconnectIfCurrent(juice_agent_t *candidate,uint64_t generation,
            return true;
        })) return false;
        isConnected=false;
+       selectedCloneTransport.store(clone_transport_unknown);
+       clearSelectedAddresses();
+       connectTime.store(0);
+       if(state.load()!=JUICE_STATE_FAILED)
+           state.store(JUICE_STATE_DISCONNECTED);
        cancelRendezvous();
        cancelGenerationWatch();
        icedata[1].setshutdown();
@@ -334,13 +353,7 @@ void releaseReceiverThread() {
         advanceAgentGeneration();
         if(wasagent) {
             LOGGER("1: juice_destroy(%p)\n",wasagent);
-            #ifndef NOLOG
-            juice_set_log_level(JUICE_LOG_LEVEL_VERBOSE);
-            #endif
             juice_destroy(wasagent);
-            #ifndef NOLOG
-            juice_set_log_level(juice_log_level);
-            #endif
             }
         stopTurnStreams();
         icedata[1].reCreated(); 
@@ -348,6 +361,9 @@ void releaseReceiverThread() {
         resetStart();
         wakeReceiver=false;
         selectedCloneTransport.store(clone_transport_unknown);
+        clearSelectedAddresses();
+        state.store(JUICE_STATE_DISCONNECTED);
+        connectTime.store(0);
         generationWatchCapability.store(0,std::memory_order_release);
         isConnected=false;
         endConnect=false;
@@ -385,13 +401,7 @@ void releaseReceiverThread() {
                 auto current=agent.exchange(nullptr);
                 advanceAgentGeneration();
                 if(current) {
-            #ifndef NOLOG
-                    juice_set_log_level(JUICE_LOG_LEVEL_VERBOSE);
-                #endif
                     juice_destroy(current);
-            #ifndef NOLOG
-                    juice_set_log_level(juice_log_level);
-                #endif
                     }
                 stopTurnStreams();
                 endConnect=true;
@@ -427,15 +437,13 @@ void endConnection() override{
         turnRelayRotation.failedAttempt(currentAgentGeneration());
         juice_agent *wasagent=agent.exchange(nullptr);
         advanceAgentGeneration();
+        state.store(JUICE_STATE_DISCONNECTED);
+        connectTime.store(0);
+        selectedCloneTransport.store(clone_transport_unknown);
+        clearSelectedAddresses();
         if(wasagent) {
             LOGGER("endConnection: juice_destroy(%p)\n",wasagent);
-            #ifndef NOLOG
-            juice_set_log_level(JUICE_LOG_LEVEL_DEBUG);
-            #endif
             juice_destroy(wasagent);
-            #ifndef NOLOG
-            juice_set_log_level(juice_log_level);
-            #endif
             } 
         stopTurnStreams();
 #ifndef NOLOG
@@ -451,23 +459,23 @@ int  connect(const passhost_t *pass) {
         icedata[1].reStarted(preservePeerRequest);
         int index=gethostindex(pass);
         if(endConnect)   {
-            LOGGERICE("allindex=%d %s %d: ICE::Connect::connect endConnection\n",allindex,pass->getICEname().data(),pass->side);
+            LOGGERICE("host=%d side=%d: ICE::Connect::connect endConnection\n",allindex,pass->side);
             return newConnection(index);
             }
         if(index!=allindex)   {
-            LOGGERICE("%s %d: ICE::Connect::connect allindex old=%d new=%d\n",pass->getICEname().data(),pass->side,allindex,index);
+            LOGGERICE("side=%d: ICE::Connect::connect host old=%d new=%d\n",pass->side,allindex,index);
             return newConnection(index);
             }
         if(!isConnected)   {
             if(agent.load()&&!endConnect.load()) {
-                LOGGERICE("allindex=%d %s %d: ICE::Connect::connect keep pending agent\n",allindex,pass->getICEname().data(),pass->side);
+                LOGGERICE("host=%d side=%d: ICE::Connect::connect keep pending agent\n",allindex,pass->side);
                 return 0;
                 }
-            LOGGERICE("allindex=%d %s %d: ICE::Connect::connect !isConnection\n",allindex,pass->getICEname().data(),pass->side);
+            LOGGERICE("host=%d side=%d: ICE::Connect::connect !isConnection\n",allindex,pass->side);
             return newConnection(index);
             }
         if(!agent.load())   {
-            LOGGERICE("allindex=%d %s %d: ICE::Connect::connect agent==NULL\n",allindex,pass->getICEname().data(),pass->side);
+            LOGGERICE("host=%d side=%d: ICE::Connect::connect agent==NULL\n",allindex,pass->side);
             return newConnection(index);
             }
         else {
@@ -482,7 +490,7 @@ int  connect(const passhost_t *pass) {
         return -2;
         }
 virtual int makeconnection2(passhost_t *pass,char stype) override {
-        LOGGER("makeconnection2 %s\n",pass->getICEname().data());
+        LOGGERICE("makeconnection2 host=%d side=%d\n",allindex,pass->side);
         sleep(1);
         connect(pass);
         if(!agent.load())
@@ -492,43 +500,35 @@ virtual int makeconnection2(passhost_t *pass,char stype) override {
 
 virtual ssize_t  r_sendni(const void *buf, size_t len) override{
     if(!isConnected)  {
-          LOGGERICE("ICEConnect::r_sendni(%p,%d)= not connected\n",buf,len);
+          LOGGERICE("ICEConnect::r_sendni: host=%d not connected\n",allindex);
           return -1;
           }
-    auto ret= icedata[1].senddata(agent.load(), (const char *)buf,len);
-    LOGGERICE("ICEConnect::r_sendni(%p,%d)=%d\n",buf,len,ret);
-    return ret;
+    return icedata[1].senddata(agent.load(), (const char *)buf,len);
     }
 virtual ssize_t  r_recvni(void *buf, size_t len) override {
         if(!isConnected)  {
-            LOGGERICE("ICEConnect::r_recvni(%p,%d) not connected\n",buf,len);
+            LOGGERICE("ICEConnect::r_recvni: host=%d not connected\n",allindex);
             return -1;
         }
-       auto ret=icedata[1].receive(agent.load(),(char *)buf, len);
-        LOGGERICE("ICEConnect::r_recvni(%p,%d)=%d\n",buf,len,ret);
-        return ret;
+        return icedata[1].receive(agent.load(),(char *)buf, len);
         }
 virtual ssize_t  s_sendni(const void *buf, size_t len) override{
      if(!isConnected) {
-        LOGGERICE("ICEConnect::s_sendni(%p,%d) not connected\n",buf,len);
+        LOGGERICE("ICEConnect::s_sendni: host=%d not connected\n",allindex);
         return -1;
         }
-    auto ret= icedata[0].senddata(agent.load(), (const char *)buf,len);
-    LOGGERICE("ICEConnect::s_sendni(%p,%d)=%d\n",buf,len,ret);
-    return ret;
+    return icedata[0].senddata(agent.load(), (const char *)buf,len);
 	}
 virtual ssize_t  s_recvni(void *buf, size_t len) override {
        if(!isConnected) {
-           LOGGERICE("ICEConnect::s_recvni(%p,%d) not connected\n",buf,len);
+           LOGGERICE("ICEConnect::s_recvni: host=%d not connected\n",allindex);
            return -1;
            }
         // The sender only reads handshake replies and acks. Once a reconnect
         // left the two sides' transaction ids one apart, each waited for the
         // other forever with the link up; TCP's 60 s SO_RCVTIMEO ends that wait,
         // so give ICE the same and let the sender reconnect.
-        auto ret= icedata[0].receive(agent.load(),(char *)buf, len,60);
-        LOGGERICE("ICEConnect::s_recvni(%p,%d)=%d\n",buf,len,ret);
-        return ret;
+        return icedata[0].receive(agent.load(),(char *)buf, len,60);
         }
 
 
@@ -537,7 +537,7 @@ virtual void shutdownReceiver() override {
             return;
 #ifndef NOLOG
         const passhost_t &host= getBackupHosts()[allindex];
-        LOGGERICE("%s %d shutdownReceiver()\n",host.getICEname().data(),host.side);
+        LOGGERICE("host=%d side=%d shutdownReceiver()\n",host.index,host.side);
 #endif
         icedata[1].shutDown(agent.load());
         }
@@ -546,7 +546,7 @@ virtual void restartReceiver() override {
         return;
 #ifndef NOLOG
     const passhost_t &host= getBackupHosts()[allindex];
-    LOGGERICE("%s %d restartReceiver()\n",host.getICEname().data(),host.side);
+    LOGGERICE("host=%d side=%d restartReceiver()\n",host.index,host.side);
 #endif
     icedata[1].shutDown(agent.load());
     }
@@ -555,7 +555,7 @@ virtual void restartSender() override {
         return;
 #ifndef NOLOG
     const passhost_t &host= getBackupHosts()[allindex];
-    LOGGERICE("%s %d restartSender()\n",host.getICEname().data(),host.side);
+    LOGGERICE("host=%d side=%d restartSender()\n",host.index,host.side);
 #endif
     icedata[0].shutDown(agent.load());
     }
@@ -564,7 +564,7 @@ virtual void shutdownSender() override {
             return;
 #ifndef NOLOG
         const passhost_t &host= getBackupHosts()[allindex];
-        LOGGERICE("%s %d shutdownSender()\n",host.getICEname().data(),host.side);
+        LOGGERICE("host=%d side=%d shutdownSender()\n",host.index,host.side);
 #endif
         icedata[0].shutDown(agent.load());
         }
@@ -574,7 +574,7 @@ virtual  void  closeReceiverConnection() override {
             return;
 #ifndef NOLOG
         const passhost_t &host= getBackupHosts()[allindex];
-        LOGGERICE("%s %d closeReceiverConnection()\n",host.getICEname().data(),host.side);
+        LOGGERICE("host=%d side=%d closeReceiverConnection()\n",host.index,host.side);
 #endif
         icedata[1].shutDown(agent.load());
       }
@@ -585,7 +585,7 @@ virtual  void  closeSenderConnection() override {
             return;
 #ifndef NOLOG
         const passhost_t &host= getBackupHosts()[allindex];
-        LOGGERICE("%s %d closeSenderConnection()\n",host.getICEname().data(),host.side);
+        LOGGERICE("host=%d side=%d closeSenderConnection()\n",host.index,host.side);
 #endif
         icedata[0].shutDown(agent.load());
       }

@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,7 +60,9 @@ import tk.glucodata.data.settings.FloatingSettingsRepository
 import tk.glucodata.service.FloatingGlucoseService
 import tk.glucodata.ui.overlay.FloatingLayoutOrder
 import tk.glucodata.ui.overlay.rememberFloatingOverlayStyle
+import tk.glucodata.ui.components.AppScaffold
 import tk.glucodata.ui.components.AppTopBar
+import tk.glucodata.ui.components.scrollsUnderTopBar
 import tk.glucodata.ui.components.CardPosition
 import tk.glucodata.ui.components.MasterSwitchCard
 import tk.glucodata.ui.components.SectionLabel
@@ -165,9 +166,9 @@ fun NotificationSettingsScreen(
                     searchAnchor = SettingsSearchAnchors.forRow(R.string.font_weight_label),
                     options = listOf(300, 400, 500),
                     labels = listOf(
-                        stringResource(R.string.theme_light),
-                        stringResource(R.string.regular),
-                        stringResource(R.string.medium)
+                        stringResource(R.string.font_weight_light),
+                        stringResource(R.string.font_weight_regular),
+                        stringResource(R.string.font_weight_medium)
                     ),
                     selectedOption = fontWeight,
                     onOptionSelected = { fontWeight = it; save() }
@@ -736,9 +737,9 @@ fun FloatingGlucoseSettingsScreen(
                 searchAnchor = SettingsSearchAnchors.forRow(R.string.font_weight_label),
                 options = listOf("LIGHT", "REGULAR", "MEDIUM"),
                 labels = listOf(
-                    stringResource(R.string.theme_light),
-                    stringResource(R.string.regular),
-                    stringResource(R.string.medium)
+                    stringResource(R.string.font_weight_light),
+                    stringResource(R.string.font_weight_regular),
+                    stringResource(R.string.font_weight_medium)
                 ),
                 selectedOption = fontWeight,
                 onOptionSelected = { repository.setFontWeight(it) }
@@ -853,9 +854,9 @@ fun AodSettingsScreen(navController: NavController) {
                 searchAnchor = SettingsSearchAnchors.forRow(R.string.font_weight_label),
                 options = listOf(300, 400, 500),
                 labels = listOf(
-                    stringResource(R.string.theme_light),
-                    stringResource(R.string.regular),
-                    stringResource(R.string.medium)
+                    stringResource(R.string.font_weight_light),
+                    stringResource(R.string.font_weight_regular),
+                    stringResource(R.string.font_weight_medium)
                 ),
                 selectedOption = fontWeight,
                 onOptionSelected = { fontWeight = it; save() }
@@ -981,7 +982,7 @@ private fun SettingsScreenScaffold(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Scaffold(
+    AppScaffold(
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             AppTopBar(
@@ -994,7 +995,7 @@ private fun SettingsScreenScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState().scrollsUnderTopBar())
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.Top,
             content = content

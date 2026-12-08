@@ -1,5 +1,8 @@
 package tk.glucodata
 
+/** NOTHING_TO_STORE: every reading of the batch is one the user deleted. */
+enum class HistoryReplaceOutcome { REPLACED, NOTHING_TO_STORE, FAILED }
+
 /**
  * The mobile-only Room history repository, as the shared code needs it
  * (plan P1/Q1).
@@ -34,7 +37,8 @@ interface HistoryRepositoryBridge {
         timestamps: LongArray,
         valuesMgdl: FloatArray,
         rawValuesMgdl: FloatArray,
-    )
+        listener: HistoryWriteListener?,
+    ): HistoryWriteOutcome
 
     fun storeHistoryBatchBlocking(
         sensorSerial: String,
@@ -43,6 +47,13 @@ interface HistoryRepositoryBridge {
         rawValuesMgdl: FloatArray,
     ): Boolean
 
+    /** Returns the timestamps inserted in vacant minutes, or null on failure. */
+    fun storeMissingHistoryBatchBlocking(
+        sensorSerial: String,
+        timestamps: LongArray,
+        valuesMgdl: FloatArray,
+    ): LongArray? = null
+
     fun storeHistoryBatchWithSourceBlocking(
         sensorSerial: String,
         timestamps: LongArray,
@@ -50,6 +61,20 @@ interface HistoryRepositoryBridge {
         rawValuesMgdl: FloatArray,
         source: String,
     ): Boolean
+
+    /**
+     * Stores the batch and, in the same transaction, drops every other row the
+     * sensor holds inside [replacedIntervalsMs] (inclusive). Rows outside them
+     * stay. Anything but REPLACED means nothing changed: neither the delete nor
+     * the write.
+     */
+    fun replaceHistoryIntervalsBlocking(
+        sensorSerial: String,
+        timestamps: LongArray,
+        valuesMgdl: FloatArray,
+        rawValuesMgdl: FloatArray,
+        replacedIntervalsMs: List<LongRange>,
+    ): HistoryReplaceOutcome
 
     fun getLatestTimestampForSensorBlocking(sensorSerial: String): Long
 
@@ -63,6 +88,15 @@ interface HistoryRepositoryBridge {
         startTime: Long,
         endTime: Long,
     ): LongArray?
+
+    fun getDeletedHistoryTimestampsForSensorBlocking(
+        sensorSerial: String,
+        startTime: Long,
+        endTime: Long,
+    ): LongArray? = null
+
+    /** Whether the user deleted a reading of this sensor in the minute of [timestamp]; null when unknown. */
+    fun isMinuteDeletedByUserBlocking(sensorSerial: String, timestamp: Long): Boolean?
 
     fun deleteReadingsForSensorAfterBlocking(sensorSerial: String, timestampExclusive: Long): Int
 
