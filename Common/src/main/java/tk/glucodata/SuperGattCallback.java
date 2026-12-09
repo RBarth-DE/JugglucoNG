@@ -1486,15 +1486,11 @@ public abstract class SuperGattCallback extends BluetoothGattCallback {
             ;
         }
         ;
-        // This means "how we identified the sensor is wrong, go and look again".
-        // Forget all three forms of that identification: the address string, the
-        // BluetoothDevice handle, and the native store. Nulling only the string
-        // left resolveActiveDevice() dialling the very device we just rejected —
-        // which is how a G7 kept re-dialling another sensor's MAC and failing
-        // the auth echo forever.
+        // Only the address string: drivers such as iCan call this and then keep
+        // mActiveBluetoothDevice as their rollback target. Dexcom, which must
+        // forget the device handle too, does that in its own override.
         foundtime = 0L;
-        mActiveBluetoothDevice = null;
-        setDeviceAddress(null);
+        mActiveDeviceAddress = null;
     }
 
     String getinfo() {

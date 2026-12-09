@@ -1643,5 +1643,12 @@ public void searchforDeviceAddress() {
     triedinvain=0;
     removedBond=false;
     super.searchforDeviceAddress();
+    // "How we identified the sensor is wrong, go and look again": forget the
+    // BluetoothDevice handle and the native store too. Nulling only the string
+    // left resolveActiveDevice() dialling the very device we just rejected,
+    // which is how a G7 kept re-dialling another sensor's MAC and failing the
+    // auth echo forever.
+    mActiveBluetoothDevice = null;
+    setDeviceAddress(null);
     }
 }
